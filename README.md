@@ -1,5 +1,4 @@
 # Mini-IDS
-
 [![CI](https://github.com/ashishsaud2025/mini-ids/actions/workflows/ci.yml/badge.svg)](https://github.com/ashishsaud2025/mini-ids/actions/workflows/ci.yml)
 
 **A lightweight, Snort-inspired intrusion detection rule engine written in Python.**
