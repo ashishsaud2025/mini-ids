@@ -1,0 +1,26 @@
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+# A curated, practical rule set rather than ruff's full catalog:
+#   E, F   - pycodestyle errors + pyflakes (correctness, unused names, etc.)
+#   I      - isort (consistent, sorted import blocks)
+#   UP     - pyupgrade (modern Python syntax)
+#   B      - flake8-bugbear (common correctness footguns)
+#   C4     - flake8-comprehensions (unnecessary list()/dict() wrapping)
+select = ["E", "F", "I", "UP", "B", "C4"]
+
+# DTZ (timezone-naive datetimes) and BLE (blind except) are intentionally
+# not selected: alert timestamps are meant to be local wall-clock time for
+# human readability (see AlertPrinter), and the payload decode in
+# engine.py._match_payload_regex deliberately catches any decode failure
+# since malformed/non-UTF-8 payloads should never crash the engine.
+
+[tool.ruff.lint.per-file-ignores]
+# One-off analysis/demo scripts, not library code — relax import-order
+# strictness since they intentionally mutate sys.path before importing src.
+"scripts/*.py" = ["E402"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

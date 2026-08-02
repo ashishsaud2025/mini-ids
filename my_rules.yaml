@@ -1,0 +1,81 @@
+# my_rules.yaml - example rules written against pcap-files/test-final.pcapng
+#
+# Rule = a YAML list item. Every rule needs:
+#   name, protocol, severity        (required)
+#   + at least ONE of: condition, payload_contains, payload_regex
+#
+# All specified fields are combined with AND.
+
+# 1) Cleartext HTTP on port 80
+# "HTTP/1." also appears in TLS ClientHello ALPN strings, so restrict
+# to port 80 to catch real plaintext web traffic. Note: the
+# "User-Agent:" header contains "USER", so payload_contains: ["USER"]
+# alone is not a credential signature (see rule 2).
+- name: "Cleartext HTTP on Port 80"
+  protocol: tcp
+  port: 80
+  payload_contains: ["HTTP/1."]
+  severity: low
+
+# 2) Plaintext credentials - precise signatures only
+# Substring matching is case-insensitive, so "USER" matches inside
+# "User-Agent". Use protocol-aware signatures instead:
+#   - HTTP Basic auth header   -> "Authorization: Basic <b64>"
+#   - form submissions         -> login= / password= / passwd=
+- name: "HTTP Basic Auth Credentials"
+  protocol: tcp
+  port: 80
+  payload_regex: "Authorization:\\s*Basic\\s+[A-Za-z0-9+/=]+"
+  severity: high
+
+- name: "Plaintext Login Form (HTTP)"
+  protocol: tcp
+  port: 80
+  payload_regex: "(?i)(login|password|passwd)[=:]"
+  severity: high
+
+# 3) Suspicious User-Agent - no port restriction
+# rules.yaml filters port 80 only. test-final.pcapng has a "curl" hit
+# on a 443 flow (likely ciphertext coincidence); dropping the port
+# filter catches it anywhere.
+- name: "Suspicious User-Agent (any port)"
+  protocol: tcp
+  payload_regex: "(?i)curl|python-requests|wget"
+  severity: low
+
+# 4) SSDP / UPnP discovery
+# test-final.pcapng has SSDP chatter to 239.255.255.250:1900.
+- name: "SSDP/UPnP Discovery"
+  protocol: udp
+  port: 1900
+  payload_contains: ["M-SEARCH", "NOTIFY"]
+  severity: low
+
+# 5) TCP port scan - higher threshold
+#
+# The stock rule (count > 100 TCP in 5s) fired 40+ times on
+# test-final.pcapng. A busy TLS server (172.65.90.21:443) plus the
+# client's legit connection bursts both exceed 100 packets in 5s.
+# Raising the threshold reduces those false positives.
+- name: "TCP Port Scan (tuned)"
+  protocol: tcp
+  condition: "count > 250 in 5s from same src"
+  severity: medium
+
+# 6) Classic examples from rules.yaml
+- name: "ICMP Ping Sweep"
+  protocol: icmp
+  condition: "count > 10 in 5s from same src"
+  severity: medium
+
+- name: "Plaintext FTP Login"
+  protocol: tcp
+  port: 21
+  payload_contains: ["USER", "PASS"]
+  severity: high
+
+- name: "Unusually Large DNS Response"
+  protocol: udp
+  port: 53
+  condition: "payload_len > 512"
+  severity: high
