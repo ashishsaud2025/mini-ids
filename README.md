@@ -143,9 +143,9 @@ This language is *inspired by* Snort's `alert` DSL, deliberately simplified:
 - **Regex only, no `pcre` modifiers like `U` (UTF-8) or `R` (relative).** The
   regex is compiled with Python's `re` directly.
 
-The takeaway: Snort/Suricata rules are an incredibly rich language tuned for
-deploying a 40,000-rule community ruleset at line rate. This project instead
-wants you to fully understand every tiny piece of the matching pipeline.
+A production Snort/Suricata ruleset is a large, optimized language used to
+deploy a 40,000-rule community collection at line rate. This project keeps
+the matching pipeline small enough to read end-to-end.
 
 ---
 
@@ -202,10 +202,22 @@ cli.py      ─ prints alert to stdout, optionally appends JSONL
 - **No persistence of state across restarts.** Alive capture for long periods
   accumulates windows in memory; memory is bounded per window, but the dict of
   `(rule, src)` keys grows with unique source IPs seen.
+- **Idle-window cleanup assumes roughly time-ordered packets.** The
+  sliding-window cleanup sweep is driven by packet timestamps, not
+  wall-clock time, so it stays consistent between pcap replay and live
+  capture. This means it also assumes packets arrive in roughly
+  chronological order (true for pcap files and for well-behaved live
+  capture). If packets were ever delivered meaningfully out of order,
+  a window could be swept away based on a later packet's timestamp
+  before an older, still-relevant packet for that source arrives
+  that older packet would then start a fresh window instead of
+  extending the existing count. This fails *safe* (undercounting, not
+  false alerts) rather than silently over-alerting, but it's a
+  real edge case worth knowing about.
 
 ## Authoring rules for your own captures
 
-The recommended workflow is *observe first, write rules second*:
+Recommended workflow:
 
 ```bash
 # 1. See what your capture actually contains (protocols, ports, payloads)
@@ -214,15 +226,14 @@ python scripts/analyze_pcap.py pcap-files/my-capture.pcapng
 # 2. Find which flows carry interesting strings (credentials, HTTP, UAs)
 python scripts/find_interesting.py pcap-files/my-capture.pcapng
 
-# 3. Write rules for what you found (see my_rules.yaml, an annotated
-#    tutorial file written against a real capture), then replay:
+# 3. Write rules for what you found (see my_rules.yaml, a commented example
+#    set written against a real capture), then replay:
 python -m src.cli --rules my_rules.yaml --pcap pcap-files/my-capture.pcapng
 ```
 
-See `my_rules.yaml` for a fully-commented example that walks through
-*why* each rule was written (including the classic `USER` vs
-`User-Agent` substring trap and threshold-tuning to kill TLS-burst
-false positives).
+`my_rules.yaml` contains a commented example set written against a real
+capture, including the `USER` vs `User-Agent` substring ambiguity and
+threshold tuning to reduce TLS-burst false positives.
 
 ## Demo capture
 
@@ -254,11 +265,11 @@ test-suite runs fast and deterministically on any machine.
 ```
 src/
   rule_loader.py   # YAML parsing + strict schema validation (clear errors)
-  engine.py        # stateless matching + deque-based sliding windows
+  engine.py        # stateless matching + deque-based sliding windows + idle sweep
   capture.py       # pcap replay / live sniff() abstraction, Scapy normalization
   cli.py           # argparse entry point, stdout + JSONL output
 rules.yaml         # 10 example rules (classic Snort-style)
-my_rules.yaml      # annotated tutorial — how to write rules for YOUR traffic
+my_rules.yaml      # commented example rule set for real captures
 scripts/
   make_test_pcap.py    # generates demo test_traffic.pcap
   analyze_pcap.py      # protocol/port/payload summary of a capture
@@ -275,7 +286,7 @@ requirements.txt
 
 This project is an **educational demonstration**. It is **not**
 production-grade IDS software and must not be used to secure a real network.
-Real IDS engines (Snort, Suricata) are the result of decades of work on evasion
-resistance, protocol decoders, performance engineering, and rock-solid rule
-tooling. Use this project to understand the *ideas* then go read Snort
-documentation before defending anything real.
+Real IDS engines (Snort, Suricata) are the result of decades of work on
+evasion resistance, protocol decoders, performance engineering, and rule
+tooling. For real deployments, study Snort/Suricata documentation and
+community rulesets.

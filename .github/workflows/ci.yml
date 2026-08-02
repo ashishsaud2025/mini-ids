@@ -33,11 +33,15 @@ jobs:
         run: ruff format --check .
 
   test:
-    name: Test (py${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    name: Test (py${{ matrix.python-version }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        # Windows included to catch import/path bugs that only surface there
+        # (e.g. scapy.layers import, path separators). No live capture runs in
+        # CI, so no Npcap/admin privileges are needed.
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
@@ -56,8 +60,12 @@ jobs:
 
   smoke:
     name: Smoke test (no real pcap/interface needed)
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
 

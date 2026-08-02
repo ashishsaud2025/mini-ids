@@ -342,6 +342,62 @@ def test_stateful_timestamps_use_packet_time_not_wall_clock():
                 assert matches[0].detail["events_in_window"] == i + 1
 
 
+# Idle-window cleanup (bounded memory for (rule, src) dict)
+def test_stateful_idle_windows_are_cleaned_up_and_fired_markers_dropped():
+    rules = [
+        {
+            "name": "PortScan",
+            "protocol": "tcp",
+            "condition": "count > 3 in 10s from same src",
+            "severity": "medium",
+        }
+    ]
+    engine = IntrusionDetectionEngine(rules)
+
+    # src1 crosses the threshold (fires); src2 gets a window but stays below.
+    for ts in (100.0, 101.0, 102.0, 103.0):
+        engine.analyze_packet(packet(ts, src="1.1.1.1"))
+    engine.analyze_packet(packet(104.0, src="2.2.2.2"))
+
+    assert ("PortScan", "1.1.1.1") in engine._windows
+    assert ("PortScan", "2.2.2.2") in engine._windows
+    assert ("PortScan", "1.1.1.1") in engine._fired
+
+    # Jump more than IDLE_CLEANUP_INTERVAL (600s) later: every event in both
+    # windows is now older than the 10s rule window, so the sweep must drop
+    # both entries and their fired markers. The sweep packet itself creates a
+    # fresh window for its own src afterwards.
+    engine.analyze_packet(packet(1700.0, src="9.9.9.9"))
+
+    assert ("PortScan", "1.1.1.1") not in engine._windows
+    assert ("PortScan", "2.2.2.2") not in engine._windows
+    assert ("PortScan", "9.9.9.9") in engine._windows
+    assert len(engine._fired) == 0
+
+
+def test_stateful_active_window_survives_cleanup():
+    rules = [
+        {
+            "name": "PortScan",
+            "protocol": "tcp",
+            "condition": "count > 3 in 10s from same src",
+            "severity": "medium",
+        }
+    ]
+    engine = IntrusionDetectionEngine(rules)
+
+    # src1 goes idle early; src2 keeps sending up to the sweep point.
+    for ts in (100.0, 101.0, 102.0):
+        engine.analyze_packet(packet(ts, src="1.1.1.1"))
+    engine.analyze_packet(packet(1695.0, src="2.2.2.2"))  # triggers the sweep
+
+    assert ("PortScan", "1.1.1.1") not in engine._windows
+    assert ("PortScan", "2.2.2.2") in engine._windows  # newest event is fresh
+
+    engine.analyze_packet(packet(1700.0, src="2.2.2.2"))
+    assert ("PortScan", "2.2.2.2") in engine._windows
+
+
 # analyze_packets batch API
 def test_analyze_packets_preserves_order_and_fires_once():
     rules = [

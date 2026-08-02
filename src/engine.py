@@ -13,6 +13,11 @@ expire from the oldest end, keeping the window bounded to events in the last
 ``T`` seconds. Stateful counters are keyed by ``(rule_name, src_ip)`` so
 different rules and sources never share counters. Protocol/port filters are
 applied before a packet is counted.
+
+Window entries for sources that go idle are removed by a periodic cleanup
+pass (see ``_cleanup_idle_windows``): without it, the ``(rule, src)`` dict
+would retain one entry per source seen forever, and since source IPs are
+attacker-controlled, that unbounded growth would itself be a DoS vector.
 """
 
 import re
@@ -20,6 +25,12 @@ from collections import deque
 from datetime import datetime
 
 from src.rule_loader import COUNT_CONDITION_RE, SIZE_CONDITION_RE
+
+# Sweep idle stateful windows every this many seconds of packet time. The
+# window keys are (rule_name, src_ip) and src IPs are attacker-controlled,
+# so without a sweep an ever-growing dict of dead windows would be a DoS
+# vector in its own right. See _cleanup_idle_windows().
+IDLE_CLEANUP_INTERVAL = 600.0
 
 
 class Match:
@@ -68,6 +79,15 @@ class IntrusionDetectionEngine:
         # does not produce a new alert on every subsequent packet. The window
         # is reset when the count drops back to <= threshold.
         self._fired = set()
+
+        # Packet-time of the last idle-window sweep, and the fixed window
+        # size per rule (needed by the sweep to decide when a window is dead).
+        self._last_cleanup = None
+        self._window_seconds = {
+            rule["name"]: int(COUNT_CONDITION_RE.match(rule["condition"]).group(2))
+            for rule in rules
+            if "condition" in rule and COUNT_CONDITION_RE.match(rule["condition"])
+        }
 
     # Public API
     def analyze_packet(self, packet):
@@ -189,6 +209,14 @@ class IntrusionDetectionEngine:
         key = (rule["name"], src)
         now = self._event_timestamp(packet)
 
+        # Sweep dead windows periodically. Triggered on every stateful packet
+        # (fire or not) so a long-lived scan cannot starve the cleanup; the
+        # check itself is O(1). Traffic that fully stops cannot grow memory,
+        # so there is nothing to reclaim in that case.
+        if self._last_cleanup is None or now - self._last_cleanup >= IDLE_CLEANUP_INTERVAL:
+            self._last_cleanup = now
+            self._cleanup_idle_windows(now)
+
         window = self._windows.get(key)
         if window is None:
             window = deque()
@@ -219,4 +247,20 @@ class IntrusionDetectionEngine:
             return Match(rule, packet, detail)
         if not crossed:
             self._fired.discard(key)
+
         return None
+
+    def _cleanup_idle_windows(self, now):
+        """Drop window dict entries whose events have all expired.
+
+        A window's newest event sits at the back of the deque. If even that
+        event is older than the rule's own window (now - window_seconds),
+        every event is expired, the window can never cross a threshold again,
+        and keeping it would waste memory for the lifetime of the process.
+        """
+        for key, window in list(self._windows.items()):
+            rule_name, _src = key
+            window_seconds = self._window_seconds.get(rule_name, 0)
+            if window and window[-1] < now - window_seconds:
+                del self._windows[key]
+                self._fired.discard(key)
