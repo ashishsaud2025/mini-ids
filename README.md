@@ -1,6 +1,8 @@
 # Mini-IDS
 
 [![CI](https://github.com/ashishsaud2025/mini-ids/actions/workflows/ci.yml/badge.svg)](https://github.com/ashishsaud2025/mini-ids/actions/workflows/ci.yml)
+[![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/wiki/ashishsaud2025/mini-ids/coverage.json)](https://github.com/ashishsaud2025/mini-ids/actions/workflows/ci.yml)
+[![Dependabot](https://img.shields.io/badge/dependabot-enabled-025e8c?logo=dependabot)](https://github.com/ashishsaud2025/mini-ids/actions?query=workflow%3A%22Dependabot%22)
 
 **A lightweight, Snort-inspired intrusion detection rule engine written in Python.**
 
@@ -11,6 +13,17 @@
 
 ---
 
+## Install
+
+```bash
+pip install -e .
+```
+
+This installs the `mini-ids` console command (packaging metadata lives in
+`pyproject.toml` under `[project.scripts]`), so you can run
+`mini-ids --rules ...` instead of `python -m src.cli` (adding the Python
+Scripts directory to `PATH` on Windows).
+
 ## What it does
 
 `mini-ids` reads packets from **a pcap file** or **a live interface** and matches
@@ -19,14 +32,15 @@ When a packet (or a burst of packets) matches a rule, the engine prints an alert
 and optionally appends it to a JSON Lines file for later analysis.
 
 ```bash
-# Replay a capture file
-python -m src.cli --rules rules.yaml --pcap capture.pcap
+# Replay a capture file (the `mini-ids` command does the same as
+# `python -m src.cli`)
+mini-ids --rules rules.yaml --pcap capture.pcap
 
 # Also write alerts to a JSONL file
-python -m src.cli --rules rules.yaml --pcap capture.pcap --log alerts.jsonl
+mini-ids --rules rules.yaml --pcap capture.pcap --log alerts.jsonl
 
 # Live capture (requires root/admin — see below)
-sudo python -m src.cli --rules rules.yaml --live eth0
+sudo mini-ids --rules rules.yaml --live eth0
 ```
 
 | Flag      | Meaning                                                        |
@@ -179,7 +193,10 @@ cli.py      ─ prints alert to stdout, optionally appends JSONL
   window (`cutoff = now - T`). This gives O(1) amortized maintenance and memory
   bounded by events in the last `T` seconds i.e. no full-history scan. Alerts fire
   only when the count *crosses* the threshold, preventing an alert on every
-  packet of an ongoing scan.
+  packet of an ongoing scan. Idle `(rule, src)` entries whose newest event has
+  aged out of the window are dropped by a sweep run every `IDLE_CLEANUP_INTERVAL`
+  (600 s) of packet time, so the window dict does not grow without bound as
+  sources go quiet.
 
 ## Known limitations
 
@@ -199,9 +216,14 @@ cli.py      ─ prints alert to stdout, optionally appends JSONL
   beyond the window).
 - **pcap files load fully into memory** before analysis (`rdpcap`). Very large
   captures are impractical; stream the file in your own code if you need to.
-- **No persistence of state across restarts.** Alive capture for long periods
-  accumulates windows in memory; memory is bounded per window, but the dict of
-  `(rule, src)` keys grows with unique source IPs seen.
+- **Stateful window memory is bounded, not hard-capped.** Each window's deque
+  holds only events from the last `T` seconds, and dead `(rule, src)` entries
+  are swept every 10 minutes of capture time. But a flood of unique spoofed
+  source IPs can still grow the window dict between sweeps, the sweep bounds
+  long-run growth, it does not cap concurrent sources. A production engine
+  would limit the number of tracked sources.
+- **No persistence of state across restarts.** Stateful windows live only for
+  the process lifetime; restarting mini-ids forgets all counters.
 - **Idle-window cleanup assumes roughly time-ordered packets.** The
   sliding-window cleanup sweep is driven by packet timestamps, not
   wall-clock time, so it stays consistent between pcap replay and live
@@ -228,7 +250,7 @@ python scripts/find_interesting.py pcap-files/my-capture.pcapng
 
 # 3. Write rules for what you found (see my_rules.yaml, a commented example
 #    set written against a real capture), then replay:
-python -m src.cli --rules my_rules.yaml --pcap pcap-files/my-capture.pcapng
+mini-ids --rules my_rules.yaml --pcap pcap-files/my-capture.pcapng
 ```
 
 `my_rules.yaml` contains a commented example set written against a real
@@ -243,7 +265,7 @@ and a 110-packet port-scan burst) for trying the CLI end-to-end:
 
 ```bash
 python scripts/make_test_pcap.py
-python -m src.cli --rules rules.yaml --pcap test_traffic.pcap --log alerts.jsonl
+mini-ids --rules rules.yaml --pcap test_traffic.pcap --log alerts.jsonl
 ```
 
 Expect four alerts: **Plaintext FTP Login**, **Suspicious User-Agent**,
@@ -254,11 +276,15 @@ fired when the burst crosses the threshold.
 
 ```bash
 pip install -r requirements.txt
-pytest -q
+pytest -q --cov
 ```
 
 Tests use **fake timestamped events only** (no real capture, no Scapy), so the
-test-suite runs fast and deterministically on any machine.
+test-suite runs fast and deterministically on any machine. Coverage tracks the
+`src` package only (analysis helpers in `scripts/` are excluded) and fails the
+run below 90% — thresholds live in `pyproject.toml` under `[tool.coverage.report]`.
+CI prints a per-file coverage table and uploads an HTML report as a build
+artifact from the Linux test job.
 
 ## Project layout
 
@@ -278,6 +304,10 @@ scripts/
 tests/
   test_rule_loader.py  # validation errors, multi-doc YAML, malformed files
   test_engine.py       # stateless + stateful matching with fake timestamps
+.github/
+  workflows/ci.yml     # lint (ruff) + test matrix (Ubuntu/Windows × py3.10–3.12) + smoke
+  dependabot.yml       # weekly pip + GitHub Actions dependency updates
+pyproject.toml         # packaging (console script), ruff, coverage config
 README.md
 requirements.txt
 ```

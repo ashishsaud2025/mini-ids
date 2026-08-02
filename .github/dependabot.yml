@@ -1,0 +1,16 @@
+# Dependabot keeps dependencies patched. Two ecosystems cover what this
+# project uses: pip (requirements.txt + pyproject.toml deps) and the GitHub
+# Actions used in .github/workflows/ci.yml.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5

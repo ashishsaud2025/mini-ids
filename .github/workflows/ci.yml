@@ -55,8 +55,15 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Run tests
-        run: python -m pytest tests/ -v 
+      - name: Run tests with coverage
+        run: python -m pytest tests/ -v --cov --cov-report=term-missing --cov-report=html
+
+      - name: Upload coverage report
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.os }}-py${{ matrix.python-version }}
+          path: htmlcov/
 
   smoke:
     name: Smoke test (no real pcap/interface needed)
