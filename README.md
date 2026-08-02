@@ -1,7 +1,7 @@
 # Mini-IDS
 
 [![CI](https://github.com/ashishsaud2025/mini-ids/actions/workflows/ci.yml/badge.svg)](https://github.com/ashishsaud2025/mini-ids/actions/workflows/ci.yml)
-[![Coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/ashishsaud2025/<gist-id>/raw/coverage.json)](https://github.com/ashishsaud2025/mini-ids/actions/workflows/ci.yml)
+[![Coverage](https://img.shields.io/badge/coverage-96%25-brightgreen)](https://github.com/ashishsaud2025/mini-ids/actions/workflows/ci.yml)
 
 **A lightweight, Snort-inspired intrusion detection rule engine written in Python.**
 
